@@ -1,8 +1,14 @@
-"""异常事件领域服务：记录运输异常事件，确认后标记关联运单为异常。"""
+"""异常事件领域服务：记录运输异常事件，确认后标记关联运单为异常。
+
+运单异常标记收拢到统一的异常落标写入职责（abnormal_marking）：
+- 动作事务内先登记「事件动作 → 运单」交接，保证动作与交接同生共死；
+- 事务提交后再通过可恢复边界写入运单标记，失败后重投仍能补齐。
+"""
 from __future__ import annotations
 
 from typing import Any
 
+from app.services.abnormal_marking import marker
 from app.services.base import BaseModuleService
 from app.store import store
 
@@ -27,15 +33,18 @@ class IncidentService(BaseModuleService):
             return f"事件类型必须为{valid_str}之一"
         return None
 
+    def _handoff_in_transaction(self, entry: dict[str, Any], action: str) -> None:
+        if action == "提交事件" and entry.get("status") == "已确认":
+            marker.register_handoff(
+                self.MODULE,
+                int(entry["id"]),
+                str(entry.get("关联运单", "")),
+                action,
+            )
+
     def _cross_module_side_effect(self, entry: dict[str, Any], action: str) -> None:
         if action == "提交事件" and entry.get("status") == "已确认":
-            waybill_id = str(entry.get("关联运单", ""))
-            with store.edit("waybill"):
-                wb_rows = store.rows("waybill")
-                for wb in wb_rows:
-                    if str(wb.get("id", "")) == waybill_id:
-                        wb["abnormal"] = True
-                        break
+            marker.apply_source(self.MODULE, int(entry["id"]))
 
     def count_incidents(self, waybill_id: int) -> int:
         """返回指定运单的异常事件数量。"""

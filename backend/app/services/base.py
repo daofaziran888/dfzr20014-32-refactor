@@ -90,10 +90,16 @@ class BaseModuleService:
         entry["status"] = target
         entry["pending"] = target not in ("已确认", self.STATUS_ORDER[-1])
         entry["abnormal"] = action in self.NEGATIVE_ACTIONS
+        # 动作尚未提交时登记的跨模块交接：与动作处于同一事务，动作回滚则交接一并回滚。
+        self._handoff_in_transaction(entry, action)
         return entry, f"{self.ENTITY}已{action}"
 
     def _pre_action_check(self, entry, action):
         return None
+
+    def _handoff_in_transaction(self, entry, action):
+        """子类可重写：动作事务内登记跨模块交接，保证交接不早于动作落库。"""
+        pass
 
     def _cross_module_side_effect(self, entry, action):
         """子类可重写：动作完成后的跨模块副作用（在事务提交后执行）。"""

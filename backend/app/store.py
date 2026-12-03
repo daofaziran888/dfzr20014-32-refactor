@@ -40,8 +40,9 @@ class Store:
                 _db, _cache = _txn_ctx.get()
                 for name in list(_cache.keys()):
                     _db.execute(
-                        "UPDATE modules SET records=? WHERE name=?",
-                        (json.dumps(_cache[name], ensure_ascii=False), name),
+                        "INSERT INTO modules(name, records) VALUES(?,?) "
+                        "ON CONFLICT(name) DO UPDATE SET records=excluded.records",
+                        (name, json.dumps(_cache[name], ensure_ascii=False)),
                     )
             finally:
                 _txn_ctx.reset(token)

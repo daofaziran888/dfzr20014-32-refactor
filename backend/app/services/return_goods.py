@@ -1,10 +1,14 @@
-"""回单退回领域服务：收货人退回货物登记，处理退货后标记原运单异常。"""
+"""回单退回领域服务：收货人退回货物登记，处理退货后标记原运单异常。
+
+运单异常标记收拢到统一的异常落标写入职责（abnormal_marking），与异常事件共用
+同一可恢复写入边界：动作事务内登记「退货动作 → 运单」交接，提交后再落运单标记。
+"""
 from __future__ import annotations
 
 from typing import Any
 
+from app.services.abnormal_marking import marker
 from app.services.base import BaseModuleService
-from app.store import store
 
 
 class ReturnGoodsService(BaseModuleService):
@@ -33,13 +37,16 @@ class ReturnGoodsService(BaseModuleService):
             return "退货数量必须为有效整数"
         return None
 
-    def _cross_module_side_effect(self, entry: dict[str, Any], action: str) -> None:
-        """处理退货后标记原运单异常。"""
+    def _handoff_in_transaction(self, entry: dict[str, Any], action: str) -> None:
         if action == "处理退货" and entry.get("status") == "已确认":
-            waybill_id = str(entry.get("原运单号", ""))
-            with store.edit("waybill"):
-                waybill_rows = store.rows("waybill")
-                for wb in waybill_rows:
-                    if str(wb.get("id", "")) == waybill_id:
-                        wb["abnormal"] = True
-                        break
+            marker.register_handoff(
+                self.MODULE,
+                int(entry["id"]),
+                str(entry.get("原运单号", "")),
+                action,
+            )
+
+    def _cross_module_side_effect(self, entry: dict[str, Any], action: str) -> None:
+        """处理退货后通过统一写入职责标记原运单异常。"""
+        if action == "处理退货" and entry.get("status") == "已确认":
+            marker.apply_source(self.MODULE, int(entry["id"]))
